@@ -47,7 +47,11 @@ Label(main_area, text="Face Recognition System", bg="#0f172a", fg="white",
 status_frame = Frame(main_area, bg="#0f172a")
 status_frame.pack()
 
-ip = socket.gethostbyname(socket.gethostname())
+
+hostname = socket.gethostname()
+ip = socket.gethostbyname(hostname)
+
+Label(status_frame, text=f"💻 Host: {hostname}", fg="#38bdf8", bg="#0f172a").pack(side=LEFT, padx=10)
 Label(status_frame, text=f"🌐 IP: {ip}", fg="#22c55e", bg="#0f172a").pack(side=LEFT, padx=10)
 
 # ---------------- INPUT ----------------
@@ -141,7 +145,8 @@ def train_model():
     recognizer.save("trainer.yml")
 
     speak("Model trained")
-
+    messagebox.showinfo("Success", "✅ Model Trained Successfully")
+# ---------------- RECOGNIZE ----------------
 # ---------------- RECOGNIZE ----------------
 def recognize_face():
     if not os.path.exists("trainer.yml"):
@@ -185,7 +190,20 @@ def recognize_face():
 
     cam.release()
     cv2.destroyAllWindows()
+#-------------client----------------
+def send_to_server(data):
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client.connect(("SERVER_IP_HERE", 5000))
 
+        client.send(data.encode())
+        response = client.recv(1024).decode()
+
+        print("Server:", response)
+        client.close()
+
+    except Exception as e:
+        print("Network Error:", e)
 # ---------------- ATTENDANCE ----------------
 def mark_attendance(id, name):
     file = "attendance.csv"
@@ -209,8 +227,9 @@ def mark_attendance(id, name):
 def open_report():
     if os.path.exists("attendance.csv"):
         os.startfile("attendance.csv")
+        messagebox.showinfo("Report", "📊 Attendance Report Opened")
     else:
-        messagebox.showerror("Error", "No report")
+        messagebox.showerror("Error", "No report found")
 
 # ---------------- SUBMIT ----------------
 def submit_attendance():
@@ -220,13 +239,27 @@ def submit_attendance():
         messagebox.showerror("Error", "Enter ID & Name")
         return
 
+    file = "attendance.csv"
+    if os.path.exists(file):
+        with open(file, "r") as f:
+            if any(id_entry.get() in line for line in f.readlines()):
+                messagebox.showwarning("Warning", "Already Marked!")
+                return
+
     present_count += 1
     present_label.config(text=f"✅ Present: {present_count}")
+    present_label.update()
 
     mark_attendance(id_entry.get(), name_entry.get())
 
     speak("Attendance submitted")
-
+    messagebox.showinfo("Success", "✅ Attendance Submitted")
+def check_internet():
+    try:
+        socket.create_connection(("8.8.8.8", 53), timeout=3)
+        messagebox.showinfo("Network", "✅ Internet Connected")
+    except:
+        messagebox.showerror("Network", "❌ No Internet")
 # ---------------- BUTTONS ----------------
 def btn(text, cmd, color):
     return Button(sidebar, text=text, command=cmd, bg=color,
@@ -237,5 +270,5 @@ btn("🧠 Train", train_model, "#eab308").pack(pady=10)
 btn("🔍 Recognize", recognize_face, "#ef4444").pack(pady=10)
 btn("📊 Report", open_report, "#3b82f6").pack(pady=10)
 btn("✅ Submit", submit_attendance, "#10b981").pack(pady=10)
-
+btn("🌐 Check Net", check_internet, "#06b6d4").pack(pady=10)
 root.mainloop()
