@@ -5,9 +5,20 @@ from tkinter import *
 from tkinter import messagebox
 from PIL import Image
 import sqlite3
-import pandas as pd
 from datetime import datetime
-import webbrowser
+import pyttsx3
+import socket
+
+# 🔊 Voice
+engine = pyttsx3.init()
+engine.setProperty('rate', 150)
+
+def speak(text):
+    engine.say(text)
+    engine.runAndWait()
+
+# ---------------- GLOBAL ----------------
+present_count = 0
 
 # ---------------- DB ----------------
 conn = sqlite3.connect('database.db')
@@ -15,18 +26,44 @@ cursor = conn.cursor()
 cursor.execute("CREATE TABLE IF NOT EXISTS students (id INTEGER, name TEXT)")
 conn.commit()
 
-# ---------------- GUI ----------------
+# ---------------- UI ----------------
 root = Tk()
-root.title("Face Recognition Attendance System")
-root.geometry("500x500")
+root.title("🚀 AI Attendance Dashboard")
+root.geometry("1000x650")
+root.configure(bg="#0f172a")
 
-Label(root, text="Student ID").pack()
-id_entry = Entry(root)
-id_entry.pack()
+sidebar = Frame(root, bg="#020617", width=220)
+sidebar.pack(side=LEFT, fill=Y)
 
-Label(root, text="Student Name").pack()
-name_entry = Entry(root)
-name_entry.pack()
+Label(sidebar, text="⚡ MENU", bg="#020617", fg="#38bdf8", font=("Arial", 16, "bold")).pack(pady=20)
+
+main_area = Frame(root, bg="#0f172a")
+main_area.pack(side=RIGHT, expand=True, fill=BOTH)
+
+Label(main_area, text="Face Recognition System", bg="#0f172a", fg="white",
+      font=("Arial", 22, "bold")).pack(pady=15)
+
+# ---------------- STATUS ----------------
+status_frame = Frame(main_area, bg="#0f172a")
+status_frame.pack()
+
+ip = socket.gethostbyname(socket.gethostname())
+Label(status_frame, text=f"🌐 IP: {ip}", fg="#22c55e", bg="#0f172a").pack(side=LEFT, padx=10)
+
+# ---------------- INPUT ----------------
+card = Frame(main_area, bg="#1e293b")
+card.pack(pady=20)
+
+Label(card, text="Student ID", bg="#1e293b", fg="white").grid(row=0, column=0, padx=10, pady=10)
+id_entry = Entry(card)
+id_entry.grid(row=0, column=1)
+
+Label(card, text="Student Name", bg="#1e293b", fg="white").grid(row=1, column=0, padx=10, pady=10)
+name_entry = Entry(card)
+name_entry.grid(row=1, column=1)
+
+present_label = Label(main_area, text="✅ Present: 0", bg="#0f172a", fg="#22c55e")
+present_label.pack()
 
 # ---------------- CAPTURE ----------------
 def capture_images():
@@ -34,17 +71,20 @@ def capture_images():
         messagebox.showerror("Error", "Enter ID and Name")
         return
 
-    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    if not os.path.exists("dataset"):
+        os.makedirs("dataset")
 
     cam = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-    user_id = int(id_entry.get())
+
+    if not cam.isOpened():
+        messagebox.showerror("Error", "Camera not working")
+        return
+
+    detector = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+
+    Id = id_entry.get()
     name = name_entry.get()
-
-    cursor.execute("INSERT INTO students VALUES (?,?)", (user_id, name))
-    conn.commit()
-
     count = 0
-    os.makedirs("dataset", exist_ok=True)
 
     while True:
         ret, img = cam.read()
@@ -52,94 +92,69 @@ def capture_images():
             break
 
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+        faces = detector.detectMultiScale(gray, 1.3, 5)
 
-        for (x,y,w,h) in faces:
+        for (x, y, w, h) in faces:
             count += 1
-            cv2.imwrite(f"dataset/User.{user_id}.{count}.jpg", gray[y:y+h, x:x+w])
-            cv2.rectangle(img,(x,y),(x+w,y+h),(0,255,0),2)
+            cv2.imwrite(f"dataset/User.{Id}.{count}.jpg", gray[y:y+h, x:x+w])
+            cv2.rectangle(img, (x,y), (x+w,y+h), (255,0,0), 2)
 
         cv2.imshow('Capturing Faces', img)
 
-        if count >= 50 or cv2.waitKey(1) == 27:
+        if cv2.waitKey(1) == 27 or count >= 50:
             break
 
     cam.release()
     cv2.destroyAllWindows()
-    messagebox.showinfo("Success", "Images Captured")
+
+    cursor.execute("INSERT INTO students VALUES (?,?)", (Id, name))
+    conn.commit()
+
+    speak("Face captured successfully")
 
 # ---------------- TRAIN ----------------
 def train_model():
-    recognizer = cv2.face.LBPHFaceRecognizer_create()
     path = 'dataset'
-
-    faces = []
-    ids = []
 
     if not os.path.exists(path):
         messagebox.showerror("Error", "No dataset found")
         return
 
+    recognizer = cv2.face.LBPHFaceRecognizer_create()
+
+    faces = []
+    ids = []
+
     for file in os.listdir(path):
         img = Image.open(os.path.join(path, file)).convert('L')
         img_np = np.array(img, 'uint8')
 
-        user_id = int(file.split('.')[1])
+        id = int(file.split('.')[1])
         faces.append(img_np)
-        ids.append(user_id)
+        ids.append(id)
 
-    recognizer.train(faces, np.array(ids))
-    recognizer.save('trainer.yml')
-
-    messagebox.showinfo("Success", "Model Trained")
-
-# ---------------- ATTENDANCE ----------------
-def mark_attendance(user_id, name, img):
-    today = datetime.now().strftime("%Y-%m-%d")
-    time = datetime.now().strftime("%H:%M:%S")
-    day = datetime.now().strftime("%A")
-
-    folder = "attendance"
-    os.makedirs(folder, exist_ok=True)
-
-    file = f"{folder}/{today}.csv"
-
-    if not os.path.exists(file):
-        df = pd.DataFrame(columns=["ID","Name","Date","Time","Day","Image"])
-        df.to_csv(file, index=False)
-
-    df = pd.read_csv(file)
-
-    if ((df["ID"] == int(user_id))).any():
+    if len(faces) == 0:
+        messagebox.showerror("Error", "No images")
         return
 
-    img_path = f"{folder}/{user_id}_{time.replace(':','-')}.jpg"
-    cv2.imwrite(img_path, img)
+    recognizer.train(faces, np.array(ids))
+    recognizer.save("trainer.yml")
 
-    new_row = {
-        "ID": int(user_id),
-        "Name": name,
-        "Date": today,
-        "Time": time,
-        "Day": day,
-        "Image": img_path
-    }
-
-    df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
-    df.to_csv(file, index=False)
+    speak("Model trained")
 
 # ---------------- RECOGNIZE ----------------
-def recognize():
+def recognize_face():
     if not os.path.exists("trainer.yml"):
         messagebox.showerror("Error", "Train model first")
         return
 
     recognizer = cv2.face.LBPHFaceRecognizer_create()
-    recognizer.read('trainer.yml')
-
-    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    recognizer.read("trainer.yml")
 
     cam = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+    detector = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+
+    recognized_ids = set()
 
     while True:
         ret, img = cam.read()
@@ -147,24 +162,21 @@ def recognize():
             break
 
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+        faces = detector.detectMultiScale(gray, 1.2, 5)
 
         for (x,y,w,h) in faces:
-            user_id, conf = recognizer.predict(gray[y:y+h, x:x+w])
+            id, conf = recognizer.predict(gray[y:y+h, x:x+w])
 
-            cursor.execute("SELECT name FROM students WHERE id=?", (user_id,))
+            cursor.execute("SELECT name FROM students WHERE id=?", (id,))
             result = cursor.fetchone()
+            name = result[0] if result else "Unknown"
 
-            if result and conf < 60:
-                name = result[0]
-                face_img = img[y:y+h, x:x+w]
-                mark_attendance(user_id, name, face_img)
-                text = f"{name}"
-            else:
-                text = "Unknown"
+            if id not in recognized_ids:
+                mark_attendance(id, name)
+                recognized_ids.add(id)
 
-            cv2.putText(img, text, (x,y-10), cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
-            cv2.rectangle(img,(x,y),(x+w,y+h),(0,255,0),2)
+            cv2.putText(img, name, (x,y-10), cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0),2)
+            cv2.rectangle(img, (x,y), (x+w,y+h), (0,255,0),2)
 
         cv2.imshow("Recognizing", img)
 
@@ -174,54 +186,56 @@ def recognize():
     cam.release()
     cv2.destroyAllWindows()
 
-# ---------------- REPORT ----------------
-def today_report():
-    today = datetime.now().strftime("%Y-%m-%d")
-    file = f"attendance/{today}.csv"
+# ---------------- ATTENDANCE ----------------
+def mark_attendance(id, name):
+    file = "attendance.csv"
+
+    now = datetime.now()
+    time = now.strftime("%H:%M:%S")
+    date = now.strftime("%d-%m-%Y")
 
     if not os.path.exists(file):
-        messagebox.showinfo("Report", "No attendance today")
+        with open(file, "w") as f:
+            f.write("ID,Name,Time,Date\n")
+
+    with open(file, "r+") as f:
+        data = f.readlines()
+        ids = [line.split(",")[0] for line in data]
+
+        if str(id) not in ids:
+            f.write(f"{id},{name},{time},{date}\n")
+
+# ---------------- REPORT ----------------
+def open_report():
+    if os.path.exists("attendance.csv"):
+        os.startfile("attendance.csv")
+    else:
+        messagebox.showerror("Error", "No report")
+
+# ---------------- SUBMIT ----------------
+def submit_attendance():
+    global present_count
+
+    if id_entry.get() == "" or name_entry.get() == "":
+        messagebox.showerror("Error", "Enter ID & Name")
         return
 
-    df = pd.read_csv(file)
+    present_count += 1
+    present_label.config(text=f"✅ Present: {present_count}")
 
-    html_file = f"attendance/{today}.html"
+    mark_attendance(id_entry.get(), name_entry.get())
 
-    html_content = f"""
-    <html>
-    <body>
-    <h2>Attendance Report - {today}</h2>
-    <table border="1">
-    <tr>
-    <th>ID</th><th>Name</th><th>Date</th><th>Time</th><th>Day</th><th>Image</th>
-    </tr>
-    """
-
-    for _, row in df.iterrows():
-        html_content += f"""
-        <tr>
-        <td>{row['ID']}</td>
-        <td>{row['Name']}</td>
-        <td>{row['Date']}</td>
-        <td>{row['Time']}</td>
-        <td>{row['Day']}</td>
-        <td><img src="{row['Image']}" width="100"></td>
-        </tr>
-        """
-
-    html_content += "</table></body></html>"
-
-    with open(html_file, "w") as f:
-        f.write(html_content)
-
-    webbrowser.open(html_file)
-
-    messagebox.showinfo("Report", "Report Generated")
+    speak("Attendance submitted")
 
 # ---------------- BUTTONS ----------------
-Button(root, text="Capture Faces", command=capture_images).pack(pady=10)
-Button(root, text="Train Model", command=train_model).pack(pady=10)
-Button(root, text="Recognize Face", command=recognize).pack(pady=10)
-Button(root, text="Today Report", command=today_report).pack(pady=10)
+def btn(text, cmd, color):
+    return Button(sidebar, text=text, command=cmd, bg=color,
+                  fg="black", width=20, pady=10)
+
+btn("📸 Capture", capture_images, "#22c55e").pack(pady=10)
+btn("🧠 Train", train_model, "#eab308").pack(pady=10)
+btn("🔍 Recognize", recognize_face, "#ef4444").pack(pady=10)
+btn("📊 Report", open_report, "#3b82f6").pack(pady=10)
+btn("✅ Submit", submit_attendance, "#10b981").pack(pady=10)
 
 root.mainloop()
